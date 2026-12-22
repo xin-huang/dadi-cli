@@ -7,10 +7,14 @@ To perform uncertainty analysis, `dadi` offers [an approach](https://dadi.readth
 In this example, we generate `20` bootstraps using the `--bootstrap` argument to save time, though we recommend users perform `100` bootstraps for more robust results. The `--chunk-size` argument specifies the maximum length of the chromosome chunks, which are then randomly drawn with replacement to create the bootstrapped chromosomes. The `--output` argument sets the prefix for the output files and the directory where the allele frequency spectra from the bootstrapped chromosomes will be stored.
 
 ```
-dadi-cli GenerateFs --vcf examples/data/1KG.YRI.CEU.syn.vcf.gz --pop-info examples/data/1KG.YRI.CEU.popfile.txt --pop-ids YRI CEU --projections 20 20 --polarized --bootstrap 20 --chunk-size 1000000 --output examples/results/fs/bootstrapping_syn/1KG.YRI.CEU.20.syn
+dadi-cli GenerateFs --vcf examples/data/1KG.YRI.CEU.syn.vcf.gz --pop-info examples/data/1KG.YRI.CEU.popfile.txt --pop-ids YRI CEU --projections 20 20 --polarized --bootstrap 20 --chunk-size 1000000 --seed 12345 --output examples/results/fs/bootstrapping_syn/1KG.YRI.CEU.20.syn
 
-dadi-cli GenerateFs --vcf examples/data/1KG.YRI.CEU.non.vcf.gz --pop-info examples/data/1KG.YRI.CEU.popfile.txt --pop-ids YRI CEU --projections 20 20 --polarized --bootstrap 20 --chunk-size 1000000 --output examples/results/fs/bootstrapping_non/1KG.YRI.CEU.20.non
+dadi-cli GenerateFs --vcf examples/data/1KG.YRI.CEU.non.vcf.gz --pop-info examples/data/1KG.YRI.CEU.popfile.txt --pop-ids YRI CEU --projections 20 20 --polarized --bootstrap 20 --chunk-size 1000000 --seed 12345 --output examples/results/fs/bootstrapping_non/1KG.YRI.CEU.20.non
 ```
+
+Estimating the uncertainty of DFE parameters requires bootstraps from both synonymous and nonsynonymous SNPs, because the synonymous bootstraps are used to adjust \\(\theta\\) for the nonsynonymous bootstraps. Each pair of synonymous and nonsynonymous bootstraps must therefore be drawn from the same chromosome chunks, so please use the same `--seed`, `--chunk-size`, and `--bootstrap` in both commands. `StatDFE` pairs the files by the bootstrap number at the end of their names, but it cannot detect whether they were generated with different seeds or chunk sizes.
+
+The same seed only selects the same chunks if both VCF files are divided into the same chunks. This requires the chromosomes to be in the same order in both files, and the last SNPs on each chromosome to fall in the same chunk. This may not be the case for sparse data or genomes with many short scaffolds. Using a larger `--chunk-size` makes a difference in the last chunk less likely.
 
 The output files from the above commands can be found in the `bootstrapping_syn` directory for synonymous SNPs and the `bootstrapping_non` directory for non-synonymous SNPs [here](https://github.com/xin-huang/dadi-cli/tree/revision/examples/results/fs). 
 
@@ -27,8 +31,10 @@ dadi-cli StatDM --fs examples/results/fs/1KG.YRI.CEU.20.syn.unfolded.fs --model 
 For our [DFE inference example](https://dadi-cli.readthedocs.io/en/revision/userguide/dfe/), users can use the following command to estimate the confidence intervals for the 1D DFE parameters:
 
 ```         
-dadi-cli StatDFE --fs examples/results/fs/1KG.YRI.CEU.20.non.unfolded.fs --dfe-popt examples/results/dfe/1KG.YRI.CEU.20.split_mig.dfe.1D_lognormal.params.InferDFE.bestfits --cache1d examples/results/caches/1KG.YRI.CEU.20.split_mig_sel_single_gamma.spectra.bpkl --pdf1d lognormal --bootstrapping-nonsynonymous-dir examples/results/fs/bootstrapping_non/ --bootstrapping-synonymous-dir examples/results/fs/bootstrapping_non/ --output examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci
+dadi-cli StatDFE --fs examples/results/fs/1KG.YRI.CEU.20.non.unfolded.fs --syn-fs examples/results/fs/1KG.YRI.CEU.20.syn.unfolded.fs --dfe-popt examples/results/dfe/1KG.YRI.CEU.20.split_mig.dfe.1D_lognormal.params.InferDFE.bestfits --cache1d examples/results/caches/1KG.YRI.CEU.20.split_mig_sel_single_gamma.spectra.bpkl --pdf1d lognormal --bootstrapping-nonsynonymous-dir examples/results/fs/bootstrapping_non/ --bootstrapping-synonymous-dir examples/results/fs/bootstrapping_syn/ --output examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci
 ```
+
+Here, `--fs` is the nonsynonymous spectrum used to infer the DFE, and `--syn-fs` is the synonymous spectrum from the original data. If `--syn-fs` is not provided, the mean size of the synonymous bootstraps is used to approximate the size of the synonymous spectrum.
 
 These commands use the bootstrapped spectra to estimate the confidence intervals for the respective parameters, providing more robust and reliable inference results.
 
@@ -90,7 +96,8 @@ For step size 0.1, the confidence intervals for each demographic parameters are:
 
 | Argument | Description |
 | - | - |
-| `--fs` | Frequency spectrum of mutations used for inference. To generate the frequency spectrum, please use `dadi-cli GenerateFs`. Can be an HTML link. |
+| `--fs` | Frequency spectrum of the nonsynonymous mutations used for DFE inference. To generate the frequency spectrum, please use `dadi-cli GenerateFs`. |
+| `--syn-fs` | Frequency spectrum of the synonymous mutations from the original data, used to adjust theta for each bootstrap. If not provided, the mean size of the synonymous bootstraps is used as an approximation. |
 | `--cache1d` | File name of the 1D DFE cache. To generate the cache, please use `dadi-cli GenerateCache`. |
 | `--cache2d` | File name of the 2D DFE cache. To generate the cache, please use `dadi-cli GenerateCache`. |
 | `--pdf1d` | 1D probability density function for the DFE inference. To check available probability density functions, please use `dadi-cli Pdf`. |
@@ -100,6 +107,6 @@ For step size 0.1, the confidence intervals for each demographic parameters are:
 | `--constants` | Fixed parameters during the inference or using Godambe analysis. Use -1 to indicate a parameter is NOT fixed. Default: None. |
 | `--eps` | Step sizes to try for Godambe analysis. Default: [0.1, 0.01, 0.001]. |
 | `--dfe-popt` | File containing the bestfit DFE parameters, generated by `dadi-cli BestFit`. |
-| `--bootstrapping-nonsynonymous-dir` | Directory containing boostrapping spectra. |
-| `--bootstrapping-synonymous-dir` | Directory containing boostrapping spectra, required to adjust nonsynonymous theta for differences in synonymous theta. |
+| `--bootstrapping-nonsynonymous-dir` | Directory containing nonsynonymous bootstrapping spectra. Must have the same bootstrap numbers as the synonymous bootstrapping spectra. |
+| `--bootstrapping-synonymous-dir` | Directory containing synonymous bootstrapping spectra, required to adjust nonsynonymous theta for differences in synonymous theta. Generate them with the same `--seed`, `--chunk-size`, and `--bootstrap` as the nonsynonymous bootstrapping spectra. |
 | `--logscale` | Determine whether estimating the uncertainties by assuming log-normal distribution of parameters; Default: False. |

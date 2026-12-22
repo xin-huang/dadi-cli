@@ -571,6 +571,7 @@ def test_stat_dfe_args():
     pdf1d = "lognormal"
     pdf2d = "biv_lognormal"
     output = "./tests/test_results/example.split_mig.dfe.mixture_lognormal.params.ci"
+    syn_fs = "tests/example_data/split_mig_syn.fs"
     bootstrapping_synonymous_dir = "tests/example_data/split_mig_bootstrap_syn/"
     bootstrapping_nonsynonymous_dir = "tests/example_data/split_mig_bootstrap_non/bootstrap_non_mix/"
     dfe_popt = "tests/example_data/example.split_mig.dfe.lognormal_mixture.params.with.misid.InferDFE.bestfits"
@@ -596,6 +597,8 @@ def test_stat_dfe_args():
             "None", "None", "0", "None", "None",
             "--dfe-popt",
             dfe_popt,
+            "--syn-fs",
+            syn_fs,
             "--bootstrapping-synonymous-dir",
             bootstrapping_synonymous_dir,
             "--bootstrapping-nonsynonymous-dir",
@@ -611,6 +614,7 @@ def test_stat_dfe_args():
     assert args.output == output
     assert [ast.literal_eval(ele) for ele in args.constants] == constants
     assert args.dfe_popt == dfe_popt
+    assert args.syn_fs == syn_fs
     assert args.bootstrapping_syn_dir == bootstrapping_synonymous_dir
     assert args.bootstrapping_non_dir == bootstrapping_nonsynonymous_dir
     assert args.logscale == logscale

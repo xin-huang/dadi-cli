@@ -2,8 +2,11 @@ import dadi
 import glob
 import pytest
 import subprocess
+import numpy as np
+from dadi_cli.__main__ import main
 from dadi_cli.Stat import godambe_stat_dfe
 from dadi_cli.Stat import godambe_stat_demograpy
+from dadi_cli.Stat import _boot_theta_adjusts, _load_paired_bootstraps
 import os
 
 
@@ -159,6 +162,127 @@ def test_StatDFE_code_2d_lognormal():
         logscale,
         eps,
     )
+
+
+def _write_boots(directory, prefix, sizes):
+    """Write one spectrum per {bootstrap number: total number of mutations}."""
+    directory.mkdir()
+    for number, size in sizes.items():
+        fs = dadi.Spectrum([0, size, 0, 0, 0])
+        fs.to_file(str(directory / f"{prefix}.bootstrapping.{number}.fs"))
+    return str(directory)
+
+
+def _set_glob_order(monkeypatch, syn_reverse, non_reverse):
+    """Make glob return the two sets of bootstraps in a chosen order."""
+    real_glob = glob.glob
+
+    def ordered_glob(pattern):
+        reverse = syn_reverse if "syn" in os.path.basename(os.path.dirname(pattern)) else non_reverse
+        return sorted(real_glob(pattern), reverse=reverse)
+
+    monkeypatch.setattr(glob, "glob", ordered_glob)
+
+
+def test_load_paired_bootstraps(tmp_path, monkeypatch):
+    # More than 10 bootstraps, so that sorting by name and by number differ
+    numbers = range(12)
+    syn_dir = _write_boots(tmp_path / "syn", "a.syn", {n: n + 1 for n in numbers})
+    non_dir = _write_boots(tmp_path / "non", "z.non", {n: 100 * (n + 1) for n in numbers})
+    _set_glob_order(monkeypatch, syn_reverse=False, non_reverse=True)
+
+    syn_boots, non_boots = _load_paired_bootstraps(syn_dir, non_dir)
+
+    assert [b.sum() for b in syn_boots] == [n + 1 for n in numbers]
+    assert [b.sum() for b in non_boots] == [100 * (n + 1) for n in numbers]
+
+
+def test_load_paired_bootstraps_errors(tmp_path):
+    syn_dir = _write_boots(tmp_path / "syn", "syn", {0: 1, 1: 1, 2: 1})
+    non_dir = _write_boots(tmp_path / "non", "non", {0: 1, 1: 1, 3: 1})
+    with pytest.raises(ValueError, match=r"Unpaired bootstrap numbers: \[2, 3\]"):
+        _load_paired_bootstraps(syn_dir, non_dir)
+
+    empty_dir = _write_boots(tmp_path / "empty", "empty", {})
+    with pytest.raises(ValueError, match="empty is empty"):
+        _load_paired_bootstraps(syn_dir, empty_dir)
+    with pytest.raises(ValueError, match="empty is empty"):
+        _load_paired_bootstraps(empty_dir, non_dir)
+
+    duplicate_dir = _write_boots(tmp_path / "duplicate", "first", {0: 1})
+    dadi.Spectrum([0, 1, 0]).to_file(duplicate_dir + "/second.bootstrapping.0.fs")
+    with pytest.raises(ValueError, match="same bootstrap number"):
+        _load_paired_bootstraps(duplicate_dir, non_dir)
+
+    unnumbered_dir = _write_boots(tmp_path / "unnumbered", "syn", {0: 1})
+    dadi.Spectrum([0, 1, 0]).to_file(unnumbered_dir + "/syn.unfolded.fs")
+    with pytest.raises(ValueError, match="Cannot find a bootstrap number"):
+        _load_paired_bootstraps(unnumbered_dir, non_dir)
+
+
+def test_boot_theta_adjusts(tmp_path, capsys):
+    boots = [dadi.Spectrum([0, size, 0, 0, 0]) for size in (80, 100, 150)]
+    syn_fs = str(tmp_path / "syn.fs")
+    dadi.Spectrum([0, 60, 40, 0, 0]).to_file(syn_fs)
+
+    assert np.allclose(_boot_theta_adjusts(boots, syn_fs), [0.8, 1.0, 1.5])
+    assert capsys.readouterr().out == ""
+
+    # Without the synonymous fs, use the mean size of the bootstraps, 110
+    assert np.allclose(_boot_theta_adjusts(boots), [80 / 110, 100 / 110, 150 / 110])
+    assert "--syn-fs was not provided" in capsys.readouterr().out
+
+    dadi.Spectrum([0, 100, 0]).to_file(syn_fs)
+    with pytest.raises(ValueError, match="same sample sizes"):
+        _boot_theta_adjusts(boots, syn_fs)
+
+
+def test_StatDFE_syn_fs(tmp_path, monkeypatch):
+    data = "tests/example_data/"
+    syn_dir = data + "split_mig_bootstrap_syn/"
+    non_dir = data + "split_mig_bootstrap_non/bootstrap_non_1d/"
+
+    gim_calls = []
+    real_gim_uncert = dadi.Godambe.GIM_uncert
+
+    def record_gim_uncert(*args, **kwargs):
+        gim_calls.append((args[2], kwargs["boot_theta_adjusts"]))
+        return real_gim_uncert(*args, **kwargs)
+
+    monkeypatch.setattr(dadi.Godambe, "GIM_uncert", record_gim_uncert)
+
+    results = []
+    for syn_reverse, non_reverse in [(False, False), (False, True), (True, False)]:
+        output = tmp_path / f"{syn_reverse}.{non_reverse}.ci"
+        with monkeypatch.context() as m:
+            _set_glob_order(m, syn_reverse, non_reverse)
+            main([
+                "StatDFE",
+                "--fs", data + "split_mig_non_1d.fs",
+                "--syn-fs", data + "split_mig_syn.fs",
+                "--dfe-popt", data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
+                "--cache1d", data + "cache_split_mig_1d.bpkl",
+                "--pdf1d", "lognormal",
+                "--bootstrapping-synonymous-dir", syn_dir,
+                "--bootstrapping-nonsynonymous-dir", non_dir,
+                "--eps", "0.01",
+                "--output", str(output),
+            ])
+        results.append(output.read_text())
+
+    # The confidence intervals do not depend on the order glob returns files
+    assert results[0] == results[1] == results[2]
+
+    # Each nonsynonymous bootstrap gets theta from the synonymous bootstrap with
+    # the same number, relative to the original synonymous fs
+    syn_size = dadi.Spectrum.from_file(data + "split_mig_syn.fs").sum()
+    for non_boots, theta_adjusts in gim_calls:
+        assert len(non_boots) == len(theta_adjusts) == 10
+        for n in range(10):
+            syn_boot = dadi.Spectrum.from_file(f"{syn_dir}split_mig_syn_boot_{n}.fs")
+            non_boot = dadi.Spectrum.from_file(f"{non_dir}split_mig_non_1d_boot_{n}.fs")
+            assert np.isclose(theta_adjusts[n], syn_boot.sum() / syn_size)
+            assert np.allclose(non_boots[n].data, non_boot.data)
 
 
 @pytest.mark.skip()
