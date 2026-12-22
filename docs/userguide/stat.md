@@ -16,7 +16,7 @@ Estimating the uncertainty of DFE parameters requires bootstraps from both synon
 
 The same seed only selects the same chunks if both VCF files are divided into the same chunks. This requires the chromosomes to be in the same order in both files, and the last SNPs on each chromosome to fall in the same chunk. This may not be the case for sparse data or genomes with many short scaffolds. Using a larger `--chunk-size` makes a difference in the last chunk less likely.
 
-The output files from the above commands can be found in the `bootstrapping_syn` directory for synonymous SNPs and the `bootstrapping_non` directory for non-synonymous SNPs [here](https://github.com/xin-huang/dadi-cli/tree/revision/examples/results/fs). 
+The output files from the above commands can be found in the `bootstrapping_syn` directory for synonymous SNPs and the `bootstrapping_non` directory for non-synonymous SNPs [here](https://github.com/xin-huang/dadi-cli/tree/master/examples/results/fs). 
 
 ## Confidence interval estimation
 
@@ -40,39 +40,49 @@ These commands use the bootstrapped spectra to estimate the confidence intervals
 
 ## Output
 
-The results are stored in [1KG.YRI.CEU.20.split_mig.bestfit.demog.params.godambe.ci](https://github.com/xin-huang/dadi-cli/blob/revision/examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.demog.params.godambe.ci) and [1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci](https://github.com/xin-huang/dadi-cli/blob/revision/examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci), respectivly.
+The results are stored in [1KG.YRI.CEU.20.split_mig.bestfit.demog.params.godambe.ci](https://github.com/xin-huang/dadi-cli/blob/master/examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.demog.params.godambe.ci) and [1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci](https://github.com/xin-huang/dadi-cli/blob/master/examples/results/stat/1KG.YRI.CEU.20.split_mig.bestfit.dfe.1D_lognormal.params.godambe.ci), respectivly.
 
 The 95% confidence intervals for the demographic parameters in our [demographic inference example](https://dadi-cli.readthedocs.io/en/revision/userguide/demog/) are shown below: 
 
 ```
-Estimated 95% uncerts (theta adj), with step size 0.1): [0.0652234  0.01448371 0.02478827 0.07938722 0.00287734]
-Lower bounds of 95% confidence interval : [2.16878752 0.50740874 0.26407614 1.13594438 0.01764644]
-Upper bounds of 95% confidence interval : [2.29923431 0.53637617 0.31365269 1.29471882 0.02340113]
+Estimated 95% uncerts (theta adj), with step size 0.1): [8.16433704e-02 1.69732145e-02 2.92713502e-02 1.02567252e-01
+ 2.92730845e-03 3.61553174e+02]
+Lower bounds of 95% confidence interval : [2.15236755e+00 5.04919241e-01 2.59593066e-01 1.11276435e+00
+ 1.75964778e-02 6.43128090e+03]
+Upper bounds of 95% confidence interval : [2.31565429e+00 5.38865670e-01 3.18135767e-01 1.31789885e+00
+ 2.34510947e-02 7.15438725e+03]
 
-Estimated 95% uncerts (theta adj), with step size 0.01): [0.07667109 0.02254708 0.02647544 0.07385703 0.00264314]
-Lower bounds of 95% confidence interval : [2.15733983 0.49934538 0.26238897 1.14147457 0.01788065]
-Upper bounds of 95% confidence interval : [2.310682   0.54443953 0.31533986 1.28918863 0.02316693]
+Estimated 95% uncerts (theta adj), with step size 0.01): [9.06256949e-02 2.07975297e-02 2.27156514e-02 8.96844604e-02
+ 2.76610241e-03 3.66458463e+02]
+Lower bounds of 95% confidence interval : [2.14338522e+00 5.01094925e-01 2.66148765e-01 1.12564714e+00
+ 1.77576838e-02 6.42637561e+03]
+Upper bounds of 95% confidence interval : [2.32463661e+00 5.42689985e-01 3.11580068e-01 1.30501606e+00
+ 2.32898886e-02 7.15929254e+03]
 
-Estimated 95% uncerts (theta adj), with step size 0.001): [0.05868048 0.00972338 0.00409709 0.01693387 0.00291598]
-Lower bounds of 95% confidence interval : [2.17533044 0.51216908 0.28476733 1.19839773 0.0176078 ]
-Upper bounds of 95% confidence interval : [2.2926914  0.53161583 0.29296151 1.23226547 0.02343977]
+Estimated 95% uncerts (theta adj), with step size 0.001): [8.55177670e-02 1.28240321e-02 3.15721636e-03 1.57409891e-02
+ 2.46307874e-03 3.36245119e+02]
+Lower bounds of 95% confidence interval : [2.14849315e+00 5.09068423e-01 2.85707200e-01 1.19959061e+00
+ 1.80607075e-02 6.45658895e+03]
+Upper bounds of 95% confidence interval : [2.31952868e+00 5.34716487e-01 2.92021633e-01 1.23107259e+00
+ 2.29868650e-02 7.12907919e+03]
 ```
 
 Three different step sizes (0.1, 0.01, and 0.001) are tested when using the GIM. Ideally, 95% confidence intervals will be consistent across step sizes. For each step size:
 
-- The first line shows the estimated uncertainty at the 95% confidence level.
-- The second line provides the lower bounds of the 95% confidence intervals for each parameter. The parameters and their order match those in [1KG.YRI.CEU.20.split_mig.demog.params.InferDM.bestfits](examples/results/demog/1KG.YRI.CEU.20.split_mig.demog.params.InferDM.bestfits). The parameters are `nu1`, `nu2`, `T`, `m`, `misid`. For example, if the best fit value of `nu1` is `2.234010915680658` and the estimated uncertainty at the 95% confidence level with step size 0.1 for `nu1` is `0.0652234`, its lower bound is calculated as `2.234010915680658 - 0.0652234 = 2.16878752`.
-- The third line shows the upper bounds of the 95% confidence intervals for each parameter.
+- `Estimated 95% uncerts` shows the estimated uncertainty at the 95% confidence level for each parameter.
+- `Lower bounds of 95% confidence interval` provides the lower bounds of the 95% confidence intervals for each parameter. The parameters and their order match those in [1KG.YRI.CEU.20.split_mig.demog.params.InferDM.bestfits](examples/results/demog/1KG.YRI.CEU.20.split_mig.demog.params.InferDM.bestfits). The parameters are `nu1`, `nu2`, `T`, `m`, `misid`, `theta`. For example, if the best fit value of `nu1` is `2.234010915680658` and the estimated uncertainty at the 95% confidence level with step size 0.1 for `nu1` is `0.08164337`, its lower bound is calculated as `2.234010915680658 - 0.08164337 = 2.15236755`.
+- `Upper bounds of 95% confidence interval` shows the upper bounds of the 95% confidence intervals for each parameter.
 
 For step size 0.1, the confidence intervals for each demographic parameters are:
 
 | Parameter | 95% confidence interval |
 | - | - |
-| `nu1` | [2.16878752, 2.29923431] |
-| `nu2` | [0.50740874, 0.53637617] |
-| `T` | [0.26407614, 0.31365269] |
-| `m` | [1.13594438, 1.29471882] |
-| `misid` | [0.01764644, 0.02340113] |
+| `nu1` | [2.15236755, 2.31565429] |
+| `nu2` | [0.50491924, 0.53886567] |
+| `T` | [0.25959307, 0.31813577] |
+| `m` | [1.11276435, 1.31789885] |
+| `misid` | [0.01759648, 0.02345109] |
+| `theta` | [6431.28090, 7154.38725] |
 
 ## Arguments
 
