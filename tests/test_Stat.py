@@ -292,6 +292,62 @@ def test_StatDFE_syn_fs(tmp_path, monkeypatch):
             assert np.allclose(non_boots[n].data, non_boot.data)
 
 
+def _mismatched_fs(path, tmp_path):
+    """Write copies of a 2D fs with singletons masked, and with smaller sample sizes."""
+    fs = dadi.Spectrum.from_file(path)
+    projected_file = str(tmp_path / "projected.fs")
+    fs.project([10, 10]).to_file(projected_file)
+    masked_file = str(tmp_path / "masked.fs")
+    fs.mask[1, 0] = fs.mask[0, 1] = True
+    fs.to_file(masked_file)
+    return [(masked_file, "same masked entries"), (projected_file, "same sample sizes")]
+
+
+def test_StatDM_mismatched_fs(tmp_path):
+    data = "tests/example_data/"
+    output = tmp_path / "demo.ci"
+    for fs, message in _mismatched_fs(data + "split_mig_syn.fs", tmp_path):
+        with pytest.raises(ValueError, match=f"{fs} and the bootstraps do not have the {message}"):
+            godambe_stat_demograpy(
+                fs=fs,
+                func=dadi.Demographics2D.split_mig,
+                grids=[60, 80, 100],
+                output=str(output),
+                bootstrap_dir=data + "split_mig_bootstrap_syn/",
+                demo_popt=data + "example.split_mig.demo.params.InferDM.bestfits",
+                fixed_params=-1,
+                logscale=False,
+                eps_l=[0.1],
+            )
+    assert not output.exists()
+
+
+def test_StatDFE_mismatched_fs(tmp_path):
+    data = "tests/example_data/"
+    output = tmp_path / "dfe.ci"
+    for fs, message in _mismatched_fs(data + "split_mig_non_1d.fs", tmp_path):
+        with pytest.raises(
+            ValueError, match=f"{fs} and the nonsynonymous bootstraps do not have the {message}"
+        ):
+            godambe_stat_dfe(
+                fs=fs,
+                cache1d=data + "cache_split_mig_1d.bpkl",
+                cache2d=None,
+                sele_dist="lognormal",
+                sele_dist2=None,
+                pdf_file=None,
+                output=str(output),
+                bootstrap_syn_dir=data + "split_mig_bootstrap_syn/",
+                bootstrap_non_dir=data + "split_mig_bootstrap_non/bootstrap_non_1d/",
+                dfe_popt=data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
+                fixed_params=-1,
+                logscale=True,
+                eps_l=[0.01],
+                syn_fs=data + "split_mig_syn.fs",
+            )
+    assert not output.exists()
+
+
 @pytest.mark.skip()
 def test_StatDFE_terminal_1d_lognormal():
     fs = "tests/example_data/split_mig_non_1d.fs"

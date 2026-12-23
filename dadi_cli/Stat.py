@@ -45,6 +45,12 @@ def godambe_stat_demograpy(
     eps_l : list[float]
         List of epsilon values for numerical differentiation when calculating the Godambe matrix.
 
+    Raises
+    ------
+    ValueError
+        If `bootstrap_dir` has no spectra.
+        If `fs` and the bootstraps have different sample sizes or masked entries.
+
     """
     # We want the best fits from the demograpic fit.
     # We set the second argument to true, since we want
@@ -52,7 +58,8 @@ def godambe_stat_demograpy(
     demo_popt, theta, param_names = get_opts_and_theta(demo_popt, post_infer=True)
     fixed_params = convert_to_None(fixed_params, len(demo_popt))
     free_params = _free_params(demo_popt, fixed_params)
-    fs = dadi.Spectrum.from_file(fs)
+    fs_file = fs
+    fs = dadi.Spectrum.from_file(fs_file)
     if grids is None:
         grids = pts_l_func(fs.sample_sizes)
     fs_boot_files = glob.glob(bootstrap_dir + "/*.fs")
@@ -62,6 +69,7 @@ def godambe_stat_demograpy(
     for f in fs_boot_files:
         boot_fs = dadi.Spectrum.from_file(f)
         all_boot.append(boot_fs)
+    _check_bootstraps_match(fs, all_boot, fs_file, "the bootstraps")
 
     if param_names[-2] == 'misid':
         func = dadi.Numerics.make_anc_state_misid_func(func)
@@ -174,7 +182,8 @@ def godambe_stat_dfe(
     ValueError
         If neither `cache1d` nor `cache2d` is provided.
         If the synonymous and nonsynonymous bootstraps cannot be paired by bootstrap number.
-        If `syn_fs` and the synonymous bootstraps have different sample sizes or masked entries.
+        If `fs` and the nonsynonymous bootstraps, or `syn_fs` and the synonymous bootstraps,
+        have different sample sizes or masked entries.
 
     """
     if not cache1d and not cache2d:
@@ -184,8 +193,10 @@ def godambe_stat_dfe(
     fixed_params = convert_to_None(fixed_params, len(dfe_popt))
     free_params = _free_params(dfe_popt, fixed_params)
 
-    fs = dadi.Spectrum.from_file(fs)
+    fs_file = fs
+    fs = dadi.Spectrum.from_file(fs_file)
     all_syn_boot, all_non_boot = _load_paired_bootstraps(bootstrap_syn_dir, bootstrap_non_dir)
+    _check_bootstraps_match(fs, all_non_boot, fs_file, "the nonsynonymous bootstraps")
     boot_theta_adjusts = _boot_theta_adjusts(all_syn_boot, syn_fs)
 
     if cache1d is not None:
@@ -363,6 +374,45 @@ def _load_paired_bootstraps(
     return syn_boots, non_boots
 
 
+# The bootstraps stand in for the original data, so they must cover the same
+# entries. If, for example, singletons are masked in only one of them, the
+# uncertainties are wrong but the calculation still runs.
+def _check_bootstraps_match(
+    data: dadi.Spectrum,
+    boots: list[dadi.Spectrum],
+    data_file: str,
+    boots_name: str,
+) -> None:
+    """
+    Checks that bootstraps have the same sample sizes and masked entries as the original data.
+
+    Parameters
+    ----------
+    data : dadi.Spectrum
+        Frequency spectrum from the original data.
+    boots : list[dadi.Spectrum]
+        Bootstrapped frequency spectra.
+    data_file : str
+        Path to the file containing `data`, used in error messages.
+    boots_name : str
+        Description of `boots`, used in error messages.
+
+    Raises
+    ------
+    ValueError
+        If any of the bootstraps has different sample sizes or masked entries from `data`.
+
+    """
+    if any(not np.array_equal(b.sample_sizes, data.sample_sizes) for b in boots):
+        raise ValueError(
+            f"ERROR:\n{data_file} and {boots_name} do not have the same sample sizes\n"
+        )
+    if any(not np.array_equal(b.mask, data.mask) for b in boots):
+        raise ValueError(
+            f"ERROR:\n{data_file} and {boots_name} do not have the same masked entries\n"
+        )
+
+
 def _boot_theta_adjusts(
     syn_boots: list[dadi.Spectrum],
     syn_fs: Optional[str] = None,
@@ -399,14 +449,7 @@ def _boot_theta_adjusts(
         data_size = np.mean(boot_sizes)
     else:
         data = dadi.Spectrum.from_file(syn_fs)
-        if any(not np.array_equal(b.sample_sizes, data.sample_sizes) for b in syn_boots):
-            raise ValueError(
-                f"ERROR:\n{syn_fs} and the synonymous bootstraps do not have the same sample sizes\n"
-            )
-        if any(not np.array_equal(b.mask, data.mask) for b in syn_boots):
-            raise ValueError(
-                f"ERROR:\n{syn_fs} and the synonymous bootstraps do not have the same masked entries\n"
-            )
+        _check_bootstraps_match(data, syn_boots, syn_fs, "the synonymous bootstraps")
         data_size = data.sum()
     return [size / data_size for size in boot_sizes]
 
