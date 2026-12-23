@@ -6,28 +6,30 @@ jobs:
   build-linux:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10"]
+        python-version: ["3.12", "3.13"]
       max-parallel: 5
 
     steps:
-    - uses: actions/checkout@v3
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
-      with:
-        python-version: ${{ matrix.python-version }}
-    - name: Add micromamba to system path
-      uses: mamba-org/setup-micromamba@main
+    - uses: actions/checkout@v7
+    - name: Create environment with Python ${{ matrix.python-version }}
+      uses: mamba-org/setup-micromamba@v3
       with:
         environment-name: dadi-cli
-        activate-environment: dadi-cli
         environment-file: build-env.yml
+        create-args: python=${{ matrix.python-version }}
+    - name: Check that the tests will use Python ${{ matrix.python-version }}
+      run: |
+        version=$(micromamba run -n dadi-cli python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+        echo "Environment has Python $version"
+        test "$version" = "${{ matrix.python-version }}"
     - name: Test with pytest
       run: |
         micromamba run -n dadi-cli pytest --cov=. --cov-report term-missing -vv
         micromamba run -n dadi-cli coverage xml
     - name: upload coverage report to codecov
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v7
       with:
           name: codecov-umbrella
           fail_ci_if_error: true
