@@ -147,21 +147,26 @@ def add_model_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_fs_argument(parser: argparse.ArgumentParser) -> None:
+def add_fs_argument(
+    parser: argparse.ArgumentParser,
+    help: str = "Frequency spectrum of mutations used for inference. To generate the frequency spectrum, please use `dadi-cli GenerateFs`. Can be an HTML link.",
+) -> None:
     """
-    Adds an argument to a parser to specify the frequency spectrum file used for demographic inference.
+    Adds an argument to a parser to specify the frequency spectrum file used for inference.
 
     Parameters
     ----------
     parser : argparse.ArgumentParser
         The parser object to which the frequency spectrum file argument will be added.
+    help : str, optional
+        Help message for the argument.
 
     """
     parser.add_argument(
         "--fs",
         type=existed_file,
         required=True,
-        help="Frequency spectrum of mutations used for inference. To generate the frequency spectrum, please use `dadi-cli GenerateFs`. Can be an HTML link.",
+        help=help,
     )
 
 

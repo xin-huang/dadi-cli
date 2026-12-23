@@ -1,7 +1,7 @@
 import dadi
 import dadi.Godambe
 import dadi.DFE as DFE
-import glob, pickle
+import glob, os, pickle, re
 import numpy as np
 from typing import Optional
 from dadi_cli.Models import get_model
@@ -45,6 +45,12 @@ def godambe_stat_demograpy(
     eps_l : list[float]
         List of epsilon values for numerical differentiation when calculating the Godambe matrix.
 
+    Raises
+    ------
+    ValueError
+        If `bootstrap_dir` has no spectra.
+        If `fs` and the bootstraps have different sample sizes or masked entries.
+
     """
     # We want the best fits from the demograpic fit.
     # We set the second argument to true, since we want
@@ -52,7 +58,8 @@ def godambe_stat_demograpy(
     demo_popt, theta, param_names = get_opts_and_theta(demo_popt, post_infer=True)
     fixed_params = convert_to_None(fixed_params, len(demo_popt))
     free_params = _free_params(demo_popt, fixed_params)
-    fs = dadi.Spectrum.from_file(fs)
+    fs_file = fs
+    fs = dadi.Spectrum.from_file(fs_file)
     if grids is None:
         grids = pts_l_func(fs.sample_sizes)
     fs_boot_files = glob.glob(bootstrap_dir + "/*.fs")
@@ -62,6 +69,7 @@ def godambe_stat_demograpy(
     for f in fs_boot_files:
         boot_fs = dadi.Spectrum.from_file(f)
         all_boot.append(boot_fs)
+    all_boot = _match_bootstraps(fs, all_boot, fs_file, "the bootstraps")
 
     if param_names[-2] == 'misid':
         func = dadi.Numerics.make_anc_state_misid_func(func)
@@ -131,6 +139,7 @@ def godambe_stat_dfe(
     fixed_params: list[Optional[float]],
     logscale: bool,
     eps_l: list[float],
+    syn_fs: Optional[str] = None,
 ) -> None:
     """
     Calculates Godambe statistics for DFE inference using cached frequency spectra and bootstrapping.
@@ -138,7 +147,7 @@ def godambe_stat_dfe(
     Parameters
     ----------
     fs : str
-        Path to the file containing the frequency spectrum.
+        Path to the file containing the nonsynonymous frequency spectrum the DFE was fit to.
     cache1d : str
         Path to the file containing 1D frequency spectra cache.
     cache2d : str
@@ -153,6 +162,7 @@ def godambe_stat_dfe(
         File path for the output results.
     bootstrap_syn_dir : str
         Directory containing bootstrapped frequency spectra for synonymous mutations.
+        Each file is paired with the nonsynonymous file with the same bootstrap number.
     bootstrap_non_dir : str
         Directory containing bootstrapped frequency spectra for non-synonymous mutations.
     dfe_popt : str
@@ -163,11 +173,17 @@ def godambe_stat_dfe(
         If True, calculations are done on a logarithmic scale.
     eps_l : list[float]
         List of epsilon values for numerical differentiation when calculating the Godambe matrix.
+    syn_fs : str, optional
+        Path to the file containing the synonymous frequency spectrum from the original data, used to
+        scale theta for each bootstrap. If None, the mean size of the synonymous bootstraps is used instead.
 
     Raises
     ------
     ValueError
-        If neither `cache1d` nor `cache2d` is provided, an error is raised.
+        If neither `cache1d` nor `cache2d` is provided.
+        If the synonymous and nonsynonymous bootstraps cannot be paired by bootstrap number.
+        If `fs` and the nonsynonymous bootstraps, or `syn_fs` and the synonymous bootstraps,
+        have different sample sizes or masked entries.
 
     """
     if not cache1d and not cache2d:
@@ -177,23 +193,11 @@ def godambe_stat_dfe(
     fixed_params = convert_to_None(fixed_params, len(dfe_popt))
     free_params = _free_params(dfe_popt, fixed_params)
 
-    fs = dadi.Spectrum.from_file(fs)
-    non_fs_files = glob.glob(bootstrap_non_dir + "/*.fs")
-    # Raise error if directory is empty
-    if non_fs_files == []:
-        raise ValueError(f"ERROR:\n{bootstrap_dir} is empty\n")
-    all_non_boot = []
-    for f in non_fs_files:
-        boot_fs = dadi.Spectrum.from_file(f)
-        all_non_boot.append(boot_fs)
-    syn_fs_files = glob.glob(bootstrap_syn_dir + "/*.fs")
-    # Raise error if directory is empty
-    if syn_fs_files == []:
-        raise ValueError(f"ERROR:\n{bootstrap_dir} is empty\n")
-    all_syn_boot = []
-    for f in syn_fs_files:
-        boot_fs = dadi.Spectrum.from_file(f)
-        all_syn_boot.append(boot_fs)
+    fs_file = fs
+    fs = dadi.Spectrum.from_file(fs_file)
+    all_syn_boot, all_non_boot = _load_paired_bootstraps(bootstrap_syn_dir, bootstrap_non_dir)
+    all_non_boot = _match_bootstraps(fs, all_non_boot, fs_file, "the nonsynonymous bootstraps")
+    boot_theta_adjusts = _boot_theta_adjusts(all_syn_boot, syn_fs)
 
     if cache1d is not None:
         s1 = pickle.load(open(cache1d, "rb"))
@@ -242,7 +246,6 @@ def godambe_stat_dfe(
     with open(output, "w") as f:
         for eps in eps_l:
             free_params = np.array(free_params)
-            boot_theta_adjusts = [b.sum() / fs.sum() for b in all_syn_boot]
             uncerts_adj = dadi.Godambe.GIM_uncert(
                 func,
                 [],
@@ -287,6 +290,184 @@ def godambe_stat_dfe(
                     )
                     + "\n\n"
                 )
+
+
+def _bootstrap_files_by_number(bootstrap_dir: str) -> dict[int, str]:
+    """
+    Finds the bootstrapped frequency spectra in a directory and indexes them by bootstrap number.
+
+    Parameters
+    ----------
+    bootstrap_dir : str
+        Directory containing bootstrapped frequency spectra. File names must end in the
+        bootstrap number, e.g. `<prefix>.bootstrapping.0.fs` from `dadi-cli GenerateFs`.
+
+    Returns
+    -------
+    dict[int, str]
+        File paths keyed by bootstrap number.
+
+    Raises
+    ------
+    ValueError
+        If the directory has no spectra, a file name does not end in a number,
+        or two files have the same number.
+
+    """
+    files = {}
+    for path in glob.glob(bootstrap_dir + "/*.fs"):
+        match = re.search(r"(\d+)\.fs$", os.path.basename(path))
+        if match is None:
+            raise ValueError(
+                f"ERROR:\nCannot find a bootstrap number at the end of the file name {path}\n"
+            )
+        number = int(match.group(1))
+        if number in files:
+            raise ValueError(
+                f"ERROR:\n{files[number]} and {path} have the same bootstrap number\n"
+            )
+        files[number] = path
+    if not files:
+        raise ValueError(f"ERROR:\n{bootstrap_dir} is empty\n")
+    return files
+
+
+# Each synonymous bootstrap is used to adjust theta for the nonsynonymous
+# bootstrap drawn from the same chunks of the genome. glob returns files in
+# arbitrary order, so we match the files by their bootstrap number.
+def _load_paired_bootstraps(
+    bootstrap_syn_dir: str,
+    bootstrap_non_dir: str,
+) -> tuple[list[dadi.Spectrum], list[dadi.Spectrum]]:
+    """
+    Loads synonymous and nonsynonymous bootstraps, paired by bootstrap number.
+
+    Parameters
+    ----------
+    bootstrap_syn_dir : str
+        Directory containing bootstrapped frequency spectra for synonymous mutations.
+    bootstrap_non_dir : str
+        Directory containing bootstrapped frequency spectra for non-synonymous mutations.
+
+    Returns
+    -------
+    tuple[list[dadi.Spectrum], list[dadi.Spectrum]]
+        The synonymous and nonsynonymous bootstraps, both ordered by bootstrap number.
+
+    Raises
+    ------
+    ValueError
+        If the two directories do not contain the same bootstrap numbers.
+
+    """
+    syn_files = _bootstrap_files_by_number(bootstrap_syn_dir)
+    non_files = _bootstrap_files_by_number(bootstrap_non_dir)
+    unpaired = sorted(syn_files.keys() ^ non_files.keys())
+    if unpaired:
+        raise ValueError(
+            f"ERROR:\n{bootstrap_syn_dir} and {bootstrap_non_dir} do not contain the same "
+            f"bootstrap numbers. Unpaired bootstrap numbers: {unpaired}\n"
+        )
+    numbers = sorted(syn_files)
+    syn_boots = [dadi.Spectrum.from_file(syn_files[n]) for n in numbers]
+    non_boots = [dadi.Spectrum.from_file(non_files[n]) for n in numbers]
+    return syn_boots, non_boots
+
+
+# The bootstraps stand in for the original data, so they must cover the same
+# entries. If, for example, singletons are masked in only one of them, the
+# uncertainties are wrong but the calculation still runs. The parameters were
+# inferred with the mask of the data, so that mask is applied to the bootstraps.
+# Entries masked only in the bootstraps cannot be recovered.
+def _match_bootstraps(
+    data: dadi.Spectrum,
+    boots: list[dadi.Spectrum],
+    data_file: str,
+    boots_name: str,
+) -> list[dadi.Spectrum]:
+    """
+    Applies the mask of the original data to its bootstraps, after checking that they are compatible.
+
+    Parameters
+    ----------
+    data : dadi.Spectrum
+        Frequency spectrum from the original data.
+    boots : list[dadi.Spectrum]
+        Bootstrapped frequency spectra.
+    data_file : str
+        Path to the file containing `data`, used in error messages.
+    boots_name : str
+        Description of `boots`, used in error messages.
+
+    Returns
+    -------
+    list[dadi.Spectrum]
+        Copies of the bootstraps with the same masked entries as `data`.
+
+    Raises
+    ------
+    ValueError
+        If any of the bootstraps has different sample sizes from `data`, is folded when `data`
+        is not (or the reverse), or has masked entries that are not masked in `data`.
+
+    """
+    if any(not np.array_equal(b.sample_sizes, data.sample_sizes) for b in boots):
+        raise ValueError(
+            f"ERROR:\n{data_file} and {boots_name} do not have the same sample sizes\n"
+        )
+    if any(b.folded != data.folded for b in boots):
+        raise ValueError(
+            f"ERROR:\n{data_file} and {boots_name} must be either all folded or all unfolded\n"
+        )
+    if any(np.any(b.mask & ~data.mask) for b in boots):
+        raise ValueError(
+            f"ERROR:\n{boots_name} have masked entries that are not masked in {data_file}\n"
+        )
+    if any(np.any(data.mask & ~b.mask) for b in boots):
+        print(f"Note: Applying the mask of {data_file} to {boots_name}.\n")
+    return [dadi.Spectrum(b, mask=data.mask, mask_corners=False) for b in boots]
+
+
+def _boot_theta_adjusts(
+    syn_boots: list[dadi.Spectrum],
+    syn_fs: Optional[str] = None,
+) -> list[float]:
+    """
+    Calculates theta for each bootstrap relative to theta for the original data,
+    using the number of synonymous mutations.
+
+    Parameters
+    ----------
+    syn_boots : list[dadi.Spectrum]
+        Bootstrapped frequency spectra for synonymous mutations.
+    syn_fs : str, optional
+        Path to the file containing the synonymous frequency spectrum from the original data.
+        If None, its size is approximated by the mean size of the synonymous bootstraps.
+
+    Returns
+    -------
+    list[float]
+        Relative theta for each bootstrap, in the order of `syn_boots`.
+
+    Raises
+    ------
+    ValueError
+        If the bootstraps are not compatible with `syn_fs` (see `_match_bootstraps`).
+
+    """
+    boot_sizes = [b.sum() for b in syn_boots]
+    if syn_fs is None:
+        print(
+            "Note: --syn-fs was not provided. Using the mean size of the synonymous bootstraps "
+            "to approximate the size of the original synonymous frequency spectrum.\n"
+        )
+        data_size = np.mean(boot_sizes)
+    else:
+        data = dadi.Spectrum.from_file(syn_fs)
+        syn_boots = _match_bootstraps(data, syn_boots, syn_fs, "the synonymous bootstraps")
+        boot_sizes = [b.sum() for b in syn_boots]
+        data_size = data.sum()
+    return [size / data_size for size in boot_sizes]
 
 
 # Because we don't want confidence intervals estimated

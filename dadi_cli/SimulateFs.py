@@ -123,7 +123,7 @@ def simulate_dfe(
     sele_dist2 : str
         Name of the 2D PDF for modeling DFEs.
     ratio : float
-        Ratio of synonymous to non-synonymous mutations.
+        Ratio of the nonsynonymous mutation rate to the synonymous mutation rate.
     misid : bool
         If True, adds a parameter for modeling ancestral state misidentification when data are polarized.
     output : str

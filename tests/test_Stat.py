@@ -2,8 +2,11 @@ import dadi
 import glob
 import pytest
 import subprocess
+import numpy as np
+from dadi_cli.__main__ import main
 from dadi_cli.Stat import godambe_stat_dfe
 from dadi_cli.Stat import godambe_stat_demograpy
+from dadi_cli.Stat import _boot_theta_adjusts, _load_paired_bootstraps, _match_bootstraps
 import os
 
 
@@ -159,6 +162,271 @@ def test_StatDFE_code_2d_lognormal():
         logscale,
         eps,
     )
+
+
+def _write_boots(directory, prefix, sizes):
+    """Write one spectrum per {bootstrap number: total number of mutations}."""
+    directory.mkdir()
+    for number, size in sizes.items():
+        fs = dadi.Spectrum([0, size, 0, 0, 0])
+        fs.to_file(str(directory / f"{prefix}.bootstrapping.{number}.fs"))
+    return str(directory)
+
+
+def _set_glob_order(monkeypatch, syn_reverse, non_reverse):
+    """Make glob return the two sets of bootstraps in a chosen order."""
+    real_glob = glob.glob
+
+    def ordered_glob(pattern):
+        reverse = syn_reverse if "syn" in os.path.basename(os.path.dirname(pattern)) else non_reverse
+        return sorted(real_glob(pattern), reverse=reverse)
+
+    monkeypatch.setattr(glob, "glob", ordered_glob)
+
+
+def test_load_paired_bootstraps(tmp_path, monkeypatch):
+    # More than 10 bootstraps, so that sorting by name and by number differ
+    numbers = range(12)
+    syn_dir = _write_boots(tmp_path / "syn", "a.syn", {n: n + 1 for n in numbers})
+    non_dir = _write_boots(tmp_path / "non", "z.non", {n: 100 * (n + 1) for n in numbers})
+    _set_glob_order(monkeypatch, syn_reverse=False, non_reverse=True)
+
+    syn_boots, non_boots = _load_paired_bootstraps(syn_dir, non_dir)
+
+    assert [b.sum() for b in syn_boots] == [n + 1 for n in numbers]
+    assert [b.sum() for b in non_boots] == [100 * (n + 1) for n in numbers]
+
+
+def test_load_paired_bootstraps_errors(tmp_path):
+    syn_dir = _write_boots(tmp_path / "syn", "syn", {0: 1, 1: 1, 2: 1})
+    non_dir = _write_boots(tmp_path / "non", "non", {0: 1, 1: 1, 3: 1})
+    with pytest.raises(ValueError, match=r"Unpaired bootstrap numbers: \[2, 3\]"):
+        _load_paired_bootstraps(syn_dir, non_dir)
+
+    empty_dir = _write_boots(tmp_path / "empty", "empty", {})
+    with pytest.raises(ValueError, match="empty is empty"):
+        _load_paired_bootstraps(syn_dir, empty_dir)
+    with pytest.raises(ValueError, match="empty is empty"):
+        _load_paired_bootstraps(empty_dir, non_dir)
+
+    duplicate_dir = _write_boots(tmp_path / "duplicate", "first", {0: 1})
+    dadi.Spectrum([0, 1, 0]).to_file(duplicate_dir + "/second.bootstrapping.0.fs")
+    with pytest.raises(ValueError, match="same bootstrap number"):
+        _load_paired_bootstraps(duplicate_dir, non_dir)
+
+    unnumbered_dir = _write_boots(tmp_path / "unnumbered", "syn", {0: 1})
+    dadi.Spectrum([0, 1, 0]).to_file(unnumbered_dir + "/syn.unfolded.fs")
+    with pytest.raises(ValueError, match="Cannot find a bootstrap number"):
+        _load_paired_bootstraps(unnumbered_dir, non_dir)
+
+
+def test_boot_theta_adjusts(tmp_path, capsys):
+    boots = [dadi.Spectrum([0, size, 0, 0, 0]) for size in (80, 100, 150)]
+    syn_fs = str(tmp_path / "syn.fs")
+    dadi.Spectrum([0, 60, 40, 0, 0]).to_file(syn_fs)
+
+    assert np.allclose(_boot_theta_adjusts(boots, syn_fs), [0.8, 1.0, 1.5])
+    assert capsys.readouterr().out == ""
+
+    # Without the synonymous fs, use the mean size of the bootstraps, 110
+    assert np.allclose(_boot_theta_adjusts(boots), [80 / 110, 100 / 110, 150 / 110])
+    assert "--syn-fs was not provided" in capsys.readouterr().out
+
+    dadi.Spectrum([0, 100, 0]).to_file(syn_fs)
+    with pytest.raises(ValueError, match="same sample sizes"):
+        _boot_theta_adjusts(boots, syn_fs)
+
+    # Singletons masked only in the synonymous fs are not counted in the bootstraps
+    boots = [dadi.Spectrum([0, 60, size, 0, 0]) for size in (30, 40, 50)]
+    masked_fs = dadi.Spectrum([0, 60, 40, 0, 0])
+    masked_fs.mask[1] = True
+    masked_fs.to_file(syn_fs)
+    assert np.allclose(_boot_theta_adjusts(boots, syn_fs), [0.75, 1.0, 1.25])
+    assert f"Applying the mask of {syn_fs} to the synonymous bootstraps" in capsys.readouterr().out
+
+
+def test_match_bootstraps(capsys):
+    def match(data, boots):
+        return _match_bootstraps(data, boots, "data.fs", "the bootstraps")
+
+    data = dadi.Spectrum([0, 60, 40, 20, 0])
+    boots = [dadi.Spectrum([0, 50, 45, 25, 0]), dadi.Spectrum([0, 65, 35, 15, 0])]
+    masked_data = data.copy()
+    masked_data.mask[1] = True
+    masked_boots = [b.copy() for b in boots]
+    masked_boots[1].mask[1] = True
+
+    # Same masked entries
+    assert [b.sum() for b in match(data, boots)] == [120, 115]
+    assert capsys.readouterr().out == ""
+
+    # Entries masked in the data are masked in the bootstraps, without changing the originals
+    for unmatched in (boots, masked_boots):
+        matched = match(masked_data, unmatched)
+        assert all(np.array_equal(b.mask, masked_data.mask) for b in matched)
+        assert [b.sum() for b in matched] == [70, 50]
+        assert "Applying the mask of data.fs to the bootstraps" in capsys.readouterr().out
+    assert [b.sum() for b in boots] == [120, 115]
+
+    # Entries masked in any of the bootstraps, but not in the data
+    with pytest.raises(ValueError, match="the bootstraps have masked entries that are not masked in data.fs"):
+        match(data, masked_boots)
+
+    # Folding also masks entries, but the bootstraps have to be folded too
+    folded_boots = [b.fold() for b in boots]
+    assert all(b.folded for b in match(data.fold(), folded_boots))
+    for fs, unmatched in [(data.fold(), boots), (data, folded_boots)]:
+        with pytest.raises(ValueError, match="must be either all folded or all unfolded"):
+            match(fs, unmatched)
+
+    with pytest.raises(ValueError, match="do not have the same sample sizes"):
+        match(dadi.Spectrum([0, 60, 0]), boots)
+
+
+def test_StatDFE_syn_fs(tmp_path, monkeypatch):
+    data = "tests/example_data/"
+    syn_dir = data + "split_mig_bootstrap_syn/"
+    non_dir = data + "split_mig_bootstrap_non/bootstrap_non_1d/"
+
+    gim_calls = []
+    real_gim_uncert = dadi.Godambe.GIM_uncert
+
+    def record_gim_uncert(*args, **kwargs):
+        gim_calls.append((args[2], kwargs["boot_theta_adjusts"]))
+        return real_gim_uncert(*args, **kwargs)
+
+    monkeypatch.setattr(dadi.Godambe, "GIM_uncert", record_gim_uncert)
+
+    results = []
+    for syn_reverse, non_reverse in [(False, False), (False, True), (True, False)]:
+        output = tmp_path / f"{syn_reverse}.{non_reverse}.ci"
+        with monkeypatch.context() as m:
+            _set_glob_order(m, syn_reverse, non_reverse)
+            main([
+                "StatDFE",
+                "--fs", data + "split_mig_non_1d.fs",
+                "--syn-fs", data + "split_mig_syn.fs",
+                "--dfe-popt", data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
+                "--cache1d", data + "cache_split_mig_1d.bpkl",
+                "--pdf1d", "lognormal",
+                "--bootstrapping-synonymous-dir", syn_dir,
+                "--bootstrapping-nonsynonymous-dir", non_dir,
+                "--eps", "0.01",
+                "--output", str(output),
+            ])
+        results.append(output.read_text())
+
+    # The confidence intervals do not depend on the order glob returns files
+    assert results[0] == results[1] == results[2]
+
+    # Each nonsynonymous bootstrap gets theta from the synonymous bootstrap with
+    # the same number, relative to the original synonymous fs
+    syn_size = dadi.Spectrum.from_file(data + "split_mig_syn.fs").sum()
+    for non_boots, theta_adjusts in gim_calls:
+        assert len(non_boots) == len(theta_adjusts) == 10
+        for n in range(10):
+            syn_boot = dadi.Spectrum.from_file(f"{syn_dir}split_mig_syn_boot_{n}.fs")
+            non_boot = dadi.Spectrum.from_file(f"{non_dir}split_mig_non_1d_boot_{n}.fs")
+            assert np.isclose(theta_adjusts[n], syn_boot.sum() / syn_size)
+            assert np.allclose(non_boots[n].data, non_boot.data)
+
+
+def _run_stat_dm(fs, bootstrap_dir, output):
+    data = "tests/example_data/"
+    godambe_stat_demograpy(
+        fs=fs,
+        func=dadi.Demographics2D.split_mig,
+        grids=[30, 40, 50],
+        output=str(output),
+        bootstrap_dir=bootstrap_dir,
+        demo_popt=data + "example.split_mig.demo.params.InferDM.bestfits",
+        fixed_params=-1,
+        logscale=False,
+        eps_l=[0.1],
+    )
+
+
+def _run_stat_dfe(fs, bootstrap_dir, output):
+    data = "tests/example_data/"
+    godambe_stat_dfe(
+        fs=fs,
+        cache1d=data + "cache_split_mig_1d.bpkl",
+        cache2d=None,
+        sele_dist="lognormal",
+        sele_dist2=None,
+        pdf_file=None,
+        output=str(output),
+        bootstrap_syn_dir=data + "split_mig_bootstrap_syn/",
+        bootstrap_non_dir=bootstrap_dir,
+        dfe_popt=data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
+        fixed_params=-1,
+        logscale=True,
+        eps_l=[0.01],
+        syn_fs=data + "split_mig_syn.fs",
+    )
+
+
+# How to run each command, with the fs and bootstraps it uses
+stat_runs = pytest.mark.parametrize(
+    "run, fs, bootstrap_dir, boots_name",
+    [
+        (
+            _run_stat_dm,
+            "tests/example_data/split_mig_syn.fs",
+            "tests/example_data/split_mig_bootstrap_syn/",
+            "the bootstraps",
+        ),
+        (
+            _run_stat_dfe,
+            "tests/example_data/split_mig_non_1d.fs",
+            "tests/example_data/split_mig_bootstrap_non/bootstrap_non_1d/",
+            "the nonsynonymous bootstraps",
+        ),
+    ],
+    ids=["StatDM", "StatDFE"],
+)
+
+
+@stat_runs
+def test_mismatched_fs(run, fs, bootstrap_dir, boots_name, tmp_path):
+    output = tmp_path / "stat.ci"
+    bad_fs = str(tmp_path / "bad.fs")
+    data = dadi.Spectrum.from_file(fs)
+    for bad_data, message in [
+        (data.project([10, 10]), "do not have the same sample sizes"),
+        (data.fold(), "must be either all folded or all unfolded"),
+    ]:
+        bad_data.to_file(bad_fs)
+        with pytest.raises(ValueError, match=f"{bad_fs} and {boots_name} {message}"):
+            run(bad_fs, bootstrap_dir, output)
+    assert not output.exists()
+
+
+@stat_runs
+def test_masked_fs(run, fs, bootstrap_dir, boots_name, tmp_path, capsys):
+    def write_masked(path, masked_path):
+        masked = dadi.Spectrum.from_file(path)
+        masked.mask[1, 0] = masked.mask[0, 1] = True
+        masked.to_file(str(masked_path))
+
+    masked_fs = str(tmp_path / "masked.fs")
+    write_masked(fs, masked_fs)
+    masked_dir = tmp_path / "masked_boots"
+    masked_dir.mkdir()
+    for boot in glob.glob(bootstrap_dir + "*.fs"):
+        write_masked(boot, masked_dir / os.path.basename(boot))
+
+    # The mask of the fs is applied to the bootstraps, so masking them too makes no difference
+    run(masked_fs, str(masked_dir), tmp_path / "both.ci")
+    assert "Applying the mask" not in capsys.readouterr().out
+    run(masked_fs, bootstrap_dir, tmp_path / "fs_only.ci")
+    assert f"Applying the mask of {masked_fs} to {boots_name}" in capsys.readouterr().out
+    assert (tmp_path / "fs_only.ci").read_text() == (tmp_path / "both.ci").read_text()
+
+    output = tmp_path / "boots_only.ci"
+    with pytest.raises(ValueError, match=f"{boots_name} have masked entries that are not masked in {fs}"):
+        run(fs, str(masked_dir), output)
+    assert not output.exists()
 
 
 @pytest.mark.skip()

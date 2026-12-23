@@ -10,7 +10,7 @@ dadi-cli InferDFE --fs examples/results/fs/1KG.YRI.CEU.20.non.unfolded.fs --cach
 
 Many arguments are the same as those in the `InferDM` command.
 
-Furthermore, we can define the marginal DFE as a lognormal distribution with `--pdf1d`, and use `--ratio` to specify the ratio of the nonsynonymous SNPs to the synonymous SNPs to calculate the population-scaled mutation rate of the nonsynonymous SNPs.
+Furthermore, we can define the marginal DFE as a lognormal distribution with `--pdf1d`, and use `--ratio` to specify the ratio of the nonsynonymous mutation rate to the synonymous mutation rate, which is used to calculate the population-scaled mutation rate of the nonsynonymous SNPs. Note that this is not the ratio of the numbers of nonsynonymous and synonymous SNPs in the data, because selection removes some of the nonsynonymous SNPs.
 
 To see descriptions of the parameters in the `lognormal` distribution, users can use:
 

@@ -15,11 +15,13 @@ def _run_stat_dfe(args: argparse.Namespace) -> None:
         A namespace from argparse containing all necessary parameters for computing statistics
         on DFE estimates. Expected parameters include:
         - fs : str
-            Path to the file containing the frequency spectrum data.
+            Path to the file containing the nonsynonymous frequency spectrum.
+        - syn_fs : str or None
+            Path to the file containing the synonymous frequency spectrum.
         - bootstrapping_non_dir : str
-            Directory containing non-directional bootstrap resamples.
+            Directory containing nonsynonymous bootstrap resamples.
         - bootstrapping_syn_dir : str
-            Directory containing directional bootstrap resamples.
+            Directory containing synonymous bootstrap resamples.
         - cache1d : str
             Path to the cache file for 1D computation.
         - cache2d : str
@@ -75,6 +77,7 @@ def _run_stat_dfe(args: argparse.Namespace) -> None:
         logscale=args.logscale,
         output=args.output,
         eps_l=args.eps,
+        syn_fs=args.syn_fs,
     )
 
 
@@ -95,7 +98,16 @@ def add_stat_dfe_parsers(subparsers: argparse.ArgumentParser) -> None:
         "StatDFE",
         help="Perform statistical tests using Godambe Information Matrix for DFEs.",
     )
-    add_fs_argument(parser)
+    add_fs_argument(
+        parser,
+        help="Frequency spectrum of the nonsynonymous mutations used for DFE inference. To generate the frequency spectrum, please use `dadi-cli GenerateFs`.",
+    )
+    parser.add_argument(
+        "--syn-fs",
+        type=existed_file,
+        dest="syn_fs",
+        help="Frequency spectrum of the synonymous mutations from the original data, used to adjust theta for each bootstrap. If not provided, the mean size of the synonymous bootstraps is used as an approximation.",
+    )
     add_dfe_argument(parser)
     add_output_argument(parser)
     add_constant_argument(parser)
@@ -112,7 +124,7 @@ def add_stat_dfe_parsers(subparsers: argparse.ArgumentParser) -> None:
         "--bootstrapping-nonsynonymous-dir",
         type=str,
         required=True,
-        help="Directory containing boostrapping spectra.",
+        help="Directory containing nonsynonymous bootstrapping spectra. Must have the same bootstrap numbers as the synonymous bootstrapping spectra.",
         dest="bootstrapping_non_dir",
     )
 
@@ -120,7 +132,7 @@ def add_stat_dfe_parsers(subparsers: argparse.ArgumentParser) -> None:
         "--bootstrapping-synonymous-dir",
         type=str,
         required=True,
-        help="Directory containing boostrapping spectra, required to adjust nonsynonymous theta for differences in synonymous theta.",
+        help="Directory containing synonymous bootstrapping spectra, required to adjust nonsynonymous theta for differences in synonymous theta. Generate them with the same `--seed`, `--chunk-size`, and `--bootstrap` as the nonsynonymous bootstrapping spectra.",
         dest="bootstrapping_syn_dir",
     )
 

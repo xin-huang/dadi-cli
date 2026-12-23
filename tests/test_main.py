@@ -595,6 +595,7 @@ def test_run_stat_dfe():
     def stat_args():
         return
     stat_args.fs="tests/example_data/split_mig_non.fs"
+    stat_args.syn_fs="tests/example_data/split_mig_syn.fs"
     stat_args.model="split_mig"
     stat_args.model_file=None
     stat_args.cache1d="tests/example_data/cache_split_mig_1d.bpkl"
