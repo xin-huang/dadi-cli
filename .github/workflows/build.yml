@@ -25,6 +25,9 @@ jobs:
         echo "Environment has Python $version"
         test "$version" = "${{ matrix.python-version }}"
     - name: Test with pytest
+      env:
+        # Tracing is very slow in Python 3.12. This is the default from 3.14 on.
+        COVERAGE_CORE: sysmon
       run: |
         micromamba run -n dadi-cli pytest --cov=. --cov-report term-missing -vv
         micromamba run -n dadi-cli coverage xml
