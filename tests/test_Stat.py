@@ -6,7 +6,7 @@ import numpy as np
 from dadi_cli.__main__ import main
 from dadi_cli.Stat import godambe_stat_dfe
 from dadi_cli.Stat import godambe_stat_demograpy
-from dadi_cli.Stat import _boot_theta_adjusts, _load_paired_bootstraps
+from dadi_cli.Stat import _boot_theta_adjusts, _load_paired_bootstraps, _match_bootstraps
 import os
 
 
@@ -236,12 +236,51 @@ def test_boot_theta_adjusts(tmp_path, capsys):
     with pytest.raises(ValueError, match="same sample sizes"):
         _boot_theta_adjusts(boots, syn_fs)
 
-    # Same sample sizes, but with singletons masked only in the synonymous fs
+    # Singletons masked only in the synonymous fs are not counted in the bootstraps
+    boots = [dadi.Spectrum([0, 60, size, 0, 0]) for size in (30, 40, 50)]
     masked_fs = dadi.Spectrum([0, 60, 40, 0, 0])
     masked_fs.mask[1] = True
     masked_fs.to_file(syn_fs)
-    with pytest.raises(ValueError, match="same masked entries"):
-        _boot_theta_adjusts(boots, syn_fs)
+    assert np.allclose(_boot_theta_adjusts(boots, syn_fs), [0.75, 1.0, 1.25])
+    assert f"Applying the mask of {syn_fs} to the synonymous bootstraps" in capsys.readouterr().out
+
+
+def test_match_bootstraps(capsys):
+    def match(data, boots):
+        return _match_bootstraps(data, boots, "data.fs", "the bootstraps")
+
+    data = dadi.Spectrum([0, 60, 40, 20, 0])
+    boots = [dadi.Spectrum([0, 50, 45, 25, 0]), dadi.Spectrum([0, 65, 35, 15, 0])]
+    masked_data = data.copy()
+    masked_data.mask[1] = True
+    masked_boots = [b.copy() for b in boots]
+    masked_boots[1].mask[1] = True
+
+    # Same masked entries
+    assert [b.sum() for b in match(data, boots)] == [120, 115]
+    assert capsys.readouterr().out == ""
+
+    # Entries masked in the data are masked in the bootstraps, without changing the originals
+    for unmatched in (boots, masked_boots):
+        matched = match(masked_data, unmatched)
+        assert all(np.array_equal(b.mask, masked_data.mask) for b in matched)
+        assert [b.sum() for b in matched] == [70, 50]
+        assert "Applying the mask of data.fs to the bootstraps" in capsys.readouterr().out
+    assert [b.sum() for b in boots] == [120, 115]
+
+    # Entries masked in any of the bootstraps, but not in the data
+    with pytest.raises(ValueError, match="the bootstraps have masked entries that are not masked in data.fs"):
+        match(data, masked_boots)
+
+    # Folding also masks entries, but the bootstraps have to be folded too
+    folded_boots = [b.fold() for b in boots]
+    assert all(b.folded for b in match(data.fold(), folded_boots))
+    for fs, unmatched in [(data.fold(), boots), (data, folded_boots)]:
+        with pytest.raises(ValueError, match="must be either all folded or all unfolded"):
+            match(fs, unmatched)
+
+    with pytest.raises(ValueError, match="do not have the same sample sizes"):
+        match(dadi.Spectrum([0, 60, 0]), boots)
 
 
 def test_StatDFE_syn_fs(tmp_path, monkeypatch):
@@ -292,59 +331,101 @@ def test_StatDFE_syn_fs(tmp_path, monkeypatch):
             assert np.allclose(non_boots[n].data, non_boot.data)
 
 
-def _mismatched_fs(path, tmp_path):
-    """Write copies of a 2D fs with singletons masked, and with smaller sample sizes."""
-    fs = dadi.Spectrum.from_file(path)
-    projected_file = str(tmp_path / "projected.fs")
-    fs.project([10, 10]).to_file(projected_file)
-    masked_file = str(tmp_path / "masked.fs")
-    fs.mask[1, 0] = fs.mask[0, 1] = True
-    fs.to_file(masked_file)
-    return [(masked_file, "same masked entries"), (projected_file, "same sample sizes")]
-
-
-def test_StatDM_mismatched_fs(tmp_path):
+def _run_stat_dm(fs, bootstrap_dir, output):
     data = "tests/example_data/"
-    output = tmp_path / "demo.ci"
-    for fs, message in _mismatched_fs(data + "split_mig_syn.fs", tmp_path):
-        with pytest.raises(ValueError, match=f"{fs} and the bootstraps do not have the {message}"):
-            godambe_stat_demograpy(
-                fs=fs,
-                func=dadi.Demographics2D.split_mig,
-                grids=[60, 80, 100],
-                output=str(output),
-                bootstrap_dir=data + "split_mig_bootstrap_syn/",
-                demo_popt=data + "example.split_mig.demo.params.InferDM.bestfits",
-                fixed_params=-1,
-                logscale=False,
-                eps_l=[0.1],
-            )
+    godambe_stat_demograpy(
+        fs=fs,
+        func=dadi.Demographics2D.split_mig,
+        grids=[30, 40, 50],
+        output=str(output),
+        bootstrap_dir=bootstrap_dir,
+        demo_popt=data + "example.split_mig.demo.params.InferDM.bestfits",
+        fixed_params=-1,
+        logscale=False,
+        eps_l=[0.1],
+    )
+
+
+def _run_stat_dfe(fs, bootstrap_dir, output):
+    data = "tests/example_data/"
+    godambe_stat_dfe(
+        fs=fs,
+        cache1d=data + "cache_split_mig_1d.bpkl",
+        cache2d=None,
+        sele_dist="lognormal",
+        sele_dist2=None,
+        pdf_file=None,
+        output=str(output),
+        bootstrap_syn_dir=data + "split_mig_bootstrap_syn/",
+        bootstrap_non_dir=bootstrap_dir,
+        dfe_popt=data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
+        fixed_params=-1,
+        logscale=True,
+        eps_l=[0.01],
+        syn_fs=data + "split_mig_syn.fs",
+    )
+
+
+# How to run each command, with the fs and bootstraps it uses
+stat_runs = pytest.mark.parametrize(
+    "run, fs, bootstrap_dir, boots_name",
+    [
+        (
+            _run_stat_dm,
+            "tests/example_data/split_mig_syn.fs",
+            "tests/example_data/split_mig_bootstrap_syn/",
+            "the bootstraps",
+        ),
+        (
+            _run_stat_dfe,
+            "tests/example_data/split_mig_non_1d.fs",
+            "tests/example_data/split_mig_bootstrap_non/bootstrap_non_1d/",
+            "the nonsynonymous bootstraps",
+        ),
+    ],
+    ids=["StatDM", "StatDFE"],
+)
+
+
+@stat_runs
+def test_mismatched_fs(run, fs, bootstrap_dir, boots_name, tmp_path):
+    output = tmp_path / "stat.ci"
+    bad_fs = str(tmp_path / "bad.fs")
+    data = dadi.Spectrum.from_file(fs)
+    for bad_data, message in [
+        (data.project([10, 10]), "do not have the same sample sizes"),
+        (data.fold(), "must be either all folded or all unfolded"),
+    ]:
+        bad_data.to_file(bad_fs)
+        with pytest.raises(ValueError, match=f"{bad_fs} and {boots_name} {message}"):
+            run(bad_fs, bootstrap_dir, output)
     assert not output.exists()
 
 
-def test_StatDFE_mismatched_fs(tmp_path):
-    data = "tests/example_data/"
-    output = tmp_path / "dfe.ci"
-    for fs, message in _mismatched_fs(data + "split_mig_non_1d.fs", tmp_path):
-        with pytest.raises(
-            ValueError, match=f"{fs} and the nonsynonymous bootstraps do not have the {message}"
-        ):
-            godambe_stat_dfe(
-                fs=fs,
-                cache1d=data + "cache_split_mig_1d.bpkl",
-                cache2d=None,
-                sele_dist="lognormal",
-                sele_dist2=None,
-                pdf_file=None,
-                output=str(output),
-                bootstrap_syn_dir=data + "split_mig_bootstrap_syn/",
-                bootstrap_non_dir=data + "split_mig_bootstrap_non/bootstrap_non_1d/",
-                dfe_popt=data + "example.split_mig.dfe.1D_lognormal.params.with.misid.InferDFE.bestfits",
-                fixed_params=-1,
-                logscale=True,
-                eps_l=[0.01],
-                syn_fs=data + "split_mig_syn.fs",
-            )
+@stat_runs
+def test_masked_fs(run, fs, bootstrap_dir, boots_name, tmp_path, capsys):
+    def write_masked(path, masked_path):
+        masked = dadi.Spectrum.from_file(path)
+        masked.mask[1, 0] = masked.mask[0, 1] = True
+        masked.to_file(str(masked_path))
+
+    masked_fs = str(tmp_path / "masked.fs")
+    write_masked(fs, masked_fs)
+    masked_dir = tmp_path / "masked_boots"
+    masked_dir.mkdir()
+    for boot in glob.glob(bootstrap_dir + "*.fs"):
+        write_masked(boot, masked_dir / os.path.basename(boot))
+
+    # The mask of the fs is applied to the bootstraps, so masking them too makes no difference
+    run(masked_fs, str(masked_dir), tmp_path / "both.ci")
+    assert "Applying the mask" not in capsys.readouterr().out
+    run(masked_fs, bootstrap_dir, tmp_path / "fs_only.ci")
+    assert f"Applying the mask of {masked_fs} to {boots_name}" in capsys.readouterr().out
+    assert (tmp_path / "fs_only.ci").read_text() == (tmp_path / "both.ci").read_text()
+
+    output = tmp_path / "boots_only.ci"
+    with pytest.raises(ValueError, match=f"{boots_name} have masked entries that are not masked in {fs}"):
+        run(fs, str(masked_dir), output)
     assert not output.exists()
 
 

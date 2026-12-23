@@ -69,7 +69,7 @@ def godambe_stat_demograpy(
     for f in fs_boot_files:
         boot_fs = dadi.Spectrum.from_file(f)
         all_boot.append(boot_fs)
-    _check_bootstraps_match(fs, all_boot, fs_file, "the bootstraps")
+    all_boot = _match_bootstraps(fs, all_boot, fs_file, "the bootstraps")
 
     if param_names[-2] == 'misid':
         func = dadi.Numerics.make_anc_state_misid_func(func)
@@ -196,7 +196,7 @@ def godambe_stat_dfe(
     fs_file = fs
     fs = dadi.Spectrum.from_file(fs_file)
     all_syn_boot, all_non_boot = _load_paired_bootstraps(bootstrap_syn_dir, bootstrap_non_dir)
-    _check_bootstraps_match(fs, all_non_boot, fs_file, "the nonsynonymous bootstraps")
+    all_non_boot = _match_bootstraps(fs, all_non_boot, fs_file, "the nonsynonymous bootstraps")
     boot_theta_adjusts = _boot_theta_adjusts(all_syn_boot, syn_fs)
 
     if cache1d is not None:
@@ -376,15 +376,17 @@ def _load_paired_bootstraps(
 
 # The bootstraps stand in for the original data, so they must cover the same
 # entries. If, for example, singletons are masked in only one of them, the
-# uncertainties are wrong but the calculation still runs.
-def _check_bootstraps_match(
+# uncertainties are wrong but the calculation still runs. The parameters were
+# inferred with the mask of the data, so that mask is applied to the bootstraps.
+# Entries masked only in the bootstraps cannot be recovered.
+def _match_bootstraps(
     data: dadi.Spectrum,
     boots: list[dadi.Spectrum],
     data_file: str,
     boots_name: str,
-) -> None:
+) -> list[dadi.Spectrum]:
     """
-    Checks that bootstraps have the same sample sizes and masked entries as the original data.
+    Applies the mask of the original data to its bootstraps, after checking that they are compatible.
 
     Parameters
     ----------
@@ -397,20 +399,33 @@ def _check_bootstraps_match(
     boots_name : str
         Description of `boots`, used in error messages.
 
+    Returns
+    -------
+    list[dadi.Spectrum]
+        Copies of the bootstraps with the same masked entries as `data`.
+
     Raises
     ------
     ValueError
-        If any of the bootstraps has different sample sizes or masked entries from `data`.
+        If any of the bootstraps has different sample sizes from `data`, is folded when `data`
+        is not (or the reverse), or has masked entries that are not masked in `data`.
 
     """
     if any(not np.array_equal(b.sample_sizes, data.sample_sizes) for b in boots):
         raise ValueError(
             f"ERROR:\n{data_file} and {boots_name} do not have the same sample sizes\n"
         )
-    if any(not np.array_equal(b.mask, data.mask) for b in boots):
+    if any(b.folded != data.folded for b in boots):
         raise ValueError(
-            f"ERROR:\n{data_file} and {boots_name} do not have the same masked entries\n"
+            f"ERROR:\n{data_file} and {boots_name} must be either all folded or all unfolded\n"
         )
+    if any(np.any(b.mask & ~data.mask) for b in boots):
+        raise ValueError(
+            f"ERROR:\n{boots_name} have masked entries that are not masked in {data_file}\n"
+        )
+    if any(np.any(data.mask & ~b.mask) for b in boots):
+        print(f"Note: Applying the mask of {data_file} to {boots_name}.\n")
+    return [dadi.Spectrum(b, mask=data.mask, mask_corners=False) for b in boots]
 
 
 def _boot_theta_adjusts(
@@ -437,7 +452,7 @@ def _boot_theta_adjusts(
     Raises
     ------
     ValueError
-        If `syn_fs` and the bootstraps have different sample sizes or masked entries.
+        If the bootstraps are not compatible with `syn_fs` (see `_match_bootstraps`).
 
     """
     boot_sizes = [b.sum() for b in syn_boots]
@@ -449,7 +464,8 @@ def _boot_theta_adjusts(
         data_size = np.mean(boot_sizes)
     else:
         data = dadi.Spectrum.from_file(syn_fs)
-        _check_bootstraps_match(data, syn_boots, syn_fs, "the synonymous bootstraps")
+        syn_boots = _match_bootstraps(data, syn_boots, syn_fs, "the synonymous bootstraps")
+        boot_sizes = [b.sum() for b in syn_boots]
         data_size = data.sum()
     return [size / data_size for size in boot_sizes]
 

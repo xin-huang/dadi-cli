@@ -36,6 +36,8 @@ dadi-cli StatDFE --fs examples/results/fs/1KG.YRI.CEU.20.non.unfolded.fs --syn-f
 
 Here, `--fs` is the nonsynonymous spectrum used to infer the DFE, and `--syn-fs` is the synonymous spectrum from the original data. If `--syn-fs` is not provided, the mean size of the synonymous bootstraps is used to approximate the size of the synonymous spectrum.
 
+If entries are masked in `--fs` or `--syn-fs`, for example with `--mask-singletons` in `GenerateFs`, the same mask is applied to the bootstraps. The bootstraps cannot have masked entries that are not masked in the original spectrum, and must be folded if the original spectrum is folded.
+
 These commands use the bootstrapped spectra to estimate the confidence intervals for the respective parameters, providing more robust and reliable inference results.
 
 ## Output
