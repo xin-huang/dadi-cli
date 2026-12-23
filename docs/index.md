@@ -6,7 +6,7 @@
 
 `dadi-cli` works on UNIX/LINUX operating systems and tested with the following:
 
-- Python 3.9 and 3.10
+- Python 3.12 and 3.13
 - Python packages:
 	- cuda
 	- cyvcf2

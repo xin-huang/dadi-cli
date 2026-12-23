@@ -15,8 +15,9 @@ dependencies:
   - numpy
   - pip
   - pycuda
-  - python==3.9
+  - python=3.12
   - scipy
+  - setuptools<82 # scikit-cuda needs pkg_resources, which was removed in 82
   - pip:
       - scikit-cuda
       - .

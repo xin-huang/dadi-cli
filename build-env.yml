@@ -14,7 +14,7 @@ dependencies:
   - numpy
   - pip
   - pytest-cov
-  - python==3.9
+  - python # the version is set in .github/workflows/build.yml
   - scipy
   - pip:
       - .
