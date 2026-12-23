@@ -174,7 +174,7 @@ def godambe_stat_dfe(
     ValueError
         If neither `cache1d` nor `cache2d` is provided.
         If the synonymous and nonsynonymous bootstraps cannot be paired by bootstrap number.
-        If `syn_fs` and the synonymous bootstraps have different sample sizes.
+        If `syn_fs` and the synonymous bootstraps have different sample sizes or masked entries.
 
     """
     if not cache1d and not cache2d:
@@ -387,7 +387,7 @@ def _boot_theta_adjusts(
     Raises
     ------
     ValueError
-        If `syn_fs` and the bootstraps have different sample sizes.
+        If `syn_fs` and the bootstraps have different sample sizes or masked entries.
 
     """
     boot_sizes = [b.sum() for b in syn_boots]
@@ -402,6 +402,10 @@ def _boot_theta_adjusts(
         if any(not np.array_equal(b.sample_sizes, data.sample_sizes) for b in syn_boots):
             raise ValueError(
                 f"ERROR:\n{syn_fs} and the synonymous bootstraps do not have the same sample sizes\n"
+            )
+        if any(not np.array_equal(b.mask, data.mask) for b in syn_boots):
+            raise ValueError(
+                f"ERROR:\n{syn_fs} and the synonymous bootstraps do not have the same masked entries\n"
             )
         data_size = data.sum()
     return [size / data_size for size in boot_sizes]

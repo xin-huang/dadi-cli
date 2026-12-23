@@ -236,6 +236,13 @@ def test_boot_theta_adjusts(tmp_path, capsys):
     with pytest.raises(ValueError, match="same sample sizes"):
         _boot_theta_adjusts(boots, syn_fs)
 
+    # Same sample sizes, but with singletons masked only in the synonymous fs
+    masked_fs = dadi.Spectrum([0, 60, 40, 0, 0])
+    masked_fs.mask[1] = True
+    masked_fs.to_file(syn_fs)
+    with pytest.raises(ValueError, match="same masked entries"):
+        _boot_theta_adjusts(boots, syn_fs)
+
 
 def test_StatDFE_syn_fs(tmp_path, monkeypatch):
     data = "tests/example_data/"
